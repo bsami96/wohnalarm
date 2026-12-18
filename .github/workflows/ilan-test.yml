@@ -1,0 +1,43 @@
+name: Ilan Test
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Ilan bildirimi testi
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          python <<'PY'
+          from ilan_takip import process
+          from pathlib import Path
+
+          html = """
+          <a href="/freie-zimmer/999999">
+            <p>Dortmund, Teststraße 10</p>
+            <h4>TEST - Neues Einzelapartment</h4>
+            <span>24 m²</span>
+            <span>350 € pauschal</span>
+          </a>
+          """
+
+          db = Path("test.sqlite3")
+
+          process(html, db, "preview")
+
+          import sqlite3
+          sqlite3.connect(db).close()
+
+          process(html, db, "send")
+          process(html, db, "send")
+          PY
