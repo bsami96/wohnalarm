@@ -1,9 +1,10 @@
-"""Python 3.10+ | Yerel ilan HTML'i, ağ erişimi sadece --send ile Telegram'a.
+"""Python 3.10+ | Yerel ilan HTML'i, Telegram için --send, --report veya --test.
 python ilan_takip.py --test
 python ilan_takip.py ilanlar.html
 python ilan_takip.py ilanlar.html --init
 python ilan_takip.py ilanlar.html --send
---init mevcut eşleşmeleri sessizce kaydeder. Sonraki dosyalarda --send kullanın.
+--send veritabanı yoksa oluşturur ve mevcut uygun ilanları bildirir.
+--init isteğe bağlıdır. Mevcut eşleşmeleri bildirim göndermeden kaydeder.
 --send için TELEGRAM_BOT_TOKEN ve TELEGRAM_CHAT_ID tanımlı değilse etkileşimli eşleştirme yapılır.
 Aynı kalıcı veritabanını kullanın. HTML ve veritabanını repoya eklemeyin.
 """
@@ -157,8 +158,6 @@ def process(html, db, mode="preview", notify=send):
     cards = parse(html)
     selected = {i: c for i, c in cards.items() if matches(c)}
     print(f"{len(cards)} ilan, {len(selected)} eşleşme")
-    if mode == "send" and not db.exists():
-        raise ValueError("Önce --init ile ilk listeyi kaydedin.")
     con = sqlite3.connect(db if mode != "preview" or db.exists() else ":memory:")
     try:
         con.execute("CREATE TABLE IF NOT EXISTS seen(id TEXT PRIMARY KEY)")
