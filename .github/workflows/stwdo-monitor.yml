@@ -1,0 +1,104 @@
+# stwdo.de Wohnangebote monitor - GitHub Actions schedule
+#
+# Pipeline:
+#   1. stwdo-wohnangebote.py  -> mosparo bypass, writes wohnangebote.html
+#   2. ilan_takip.py          -> parses HTML, dedupes in ilanlar.sqlite3, sends Telegram
+#
+# Windows (Europe/Berlin, Mon-Fri) handled by the schedule + a guard step:
+#   10:00-13:00  -> every 5 minutes
+#   13:00-18:00  -> every 20 minutes
+#
+# Required repo secrets:
+#   TELEGRAM_BOT_TOKEN
+#   TELEGRAM_CHAT_ID
+#
+# First run: set INIT=1 once (workflow_dispatch) to record current listings
+# silently, then use normal scheduled runs with --send.
+
+name: stwdo Wohnangebote monitor
+
+on:
+  schedule:
+    - cron: "*/5 8-16 * * 1-5"   # UTC 08-16 = Berlin 09-17 (approx; guard refines)
+  workflow_dispatch:
+    inputs:
+      init:
+        description: "Record current listings silently (--init) instead of --send"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stwdo-monitor
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install deps
+        run: |
+          pip install --quiet playwright
+          playwright install --with-deps chromium
+
+      - name: Schedule window guard (Europe/Berlin)
+        id: guard
+        run: |
+          python - <<'PY'
+          from datetime import datetime
+          from zoneinfo import ZoneInfo
+          now = datetime.now(ZoneInfo("Europe/Berlin"))
+          if now.weekday() >= 5:
+              print("skip=true"); raise SystemExit
+          hm = now.hour * 60 + now.minute
+          in5  = 10*60 <= hm < 13*60
+          in20 = 13*60 <= hm < 18*60 and (hm - 13*60) % 20 == 0
+          print("skip=" + ("false" if (in5 or in20) else "true"))
+          PY
+          echo "skip=$skip" >> "$GITHUB_OUTPUT"
+
+      - name: Restore state (mosparo cookie + seen-IDs DB)
+        if: steps.guard.outputs.skip == 'false'
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            stwdo_state.json
+            ilanlar.sqlite3
+          key: stwdo-state-${{ github.run_id }}
+          restore-keys: |
+            stwdo-state-
+
+      - name: Fetch listings (mosparo bypass)
+        if: steps.guard.outputs.skip == 'false'
+        run: python stwdo-wohnangebote.py --out wohnangebote
+
+      - name: Check listings -> Telegram
+        if: steps.guard.outputs.skip == 'false'
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          if [ "${{ github.event.inputs.init }}" = "true" ]; then
+            python ilan_takip.py wohnangebote.html --init
+          else
+            python ilan_takip.py wohnangebote.html --send
+          fi
+
+      - name: Save state (mosparo cookie + seen-IDs DB)
+        if: always() && steps.guard.outputs.skip == 'false'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            stwdo_state.json
+            ilanlar.sqlite3
+          key: stwdo-state-${{ github.run_id }}
