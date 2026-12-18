@@ -126,6 +126,33 @@ def send(message):
     print("Telegram mesajı gönderildi.")
 
 
+def report(path, db, notify=send):
+    """Report one saved snapshot without marking listings as seen."""
+    try:
+        cards = parse(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        notify("⚠️ Wohnalarm | Kayıtlı HTML okunamadı veya ilan kartları bulunamadı. İlan sayısı doğrulanamadı.")
+        raise
+    ids = {i for i, card in cards.items() if matches(card)}
+    new = "bilinmiyor (geçmiş yok)" if ids else "0"
+    if db.exists():
+        try:
+            con = sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True)
+            try:
+                seen = {str(row[0]) for row in con.execute("SELECT id FROM seen")}
+                new = str(len(ids - seen))
+            finally:
+                con.close()
+        except sqlite3.Error:
+            notify("⚠️ Wohnalarm | İlan geçmişi okunamadı. Yeni ilan sayısı doğrulanamadı.")
+            raise
+    message = ("🟢 Wohnalarm | Kayıtlı HTML kontrol edildi\n"
+               f"İncelenen ilan: {len(cards)}\nUygun ilan: {len(ids)}\n"
+               f"Yeni uygun ilan: {new}\nGeçmiş değiştirilmedi.")
+    print(message.lstrip("🟢 "))
+    notify(message)
+
+
 def process(html, db, mode="preview", notify=send):
     cards = parse(html)
     selected = {i: c for i, c in cards.items() if matches(c)}
@@ -159,6 +186,7 @@ if __name__ == "__main__":
     group.add_argument("--init", action="store_true")
     group.add_argument("--send", action="store_true")
     group.add_argument("--test", action="store_true")
+    group.add_argument("--report", action="store_true", help="Kayıtlı HTML özetini Telegram'a gönder")
     args = cli.parse_args()
     try:
         if args.test:
@@ -167,6 +195,9 @@ if __name__ == "__main__":
             cli.exit()
         if not args.html:
             cli.error("HTML dosyası seçin veya --test kullanın.")
+        if args.report:
+            report(args.html, args.db)
+            cli.exit()
         process(args.html.read_text(encoding="utf-8"), args.db,
                 "init" if args.init else "send" if args.send else "preview")
     except (EOFError, OSError, sqlite3.Error, RuntimeError, ValueError) as exc:
