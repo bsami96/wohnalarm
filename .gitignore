@@ -221,3 +221,11 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Wohnalarm
+stwdo_state.json
+ilanlar.sqlite3
+ilanlar.sqlite3-*
+wohnangebote.html
+wohnangebote.txt
+.env
