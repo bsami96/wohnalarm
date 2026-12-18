@@ -54,18 +54,23 @@ jobs:
       - name: Schedule window guard (Europe/Berlin)
         id: guard
         run: |
-          python - <<'PY'
+          python - <<'PY' >> "$GITHUB_OUTPUT"
+          import os
           from datetime import datetime
           from zoneinfo import ZoneInfo
+
           now = datetime.now(ZoneInfo("Europe/Berlin"))
           if now.weekday() >= 5:
-              print("skip=true"); raise SystemExit
-          hm = now.hour * 60 + now.minute
-          in5  = 10*60 <= hm < 13*60
-          in20 = 13*60 <= hm < 18*60 and (hm - 13*60) % 20 == 0
-          print("skip=" + ("false" if (in5 or in20) else "true"))
+              skip = True
+          else:
+              hm = now.hour * 60 + now.minute
+              in5 = 10 * 60 <= hm < 13 * 60
+              in20 = 13 * 60 <= hm < 18 * 60 and (hm - 13 * 60) % 20 == 0
+              skip = not (in5 or in20)
+
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write(f"skip={'true' if skip else 'false'}\n")
           PY
-          echo "skip=$skip" >> "$GITHUB_OUTPUT"
 
       - name: Restore state (mosparo cookie + seen-IDs DB)
         if: steps.guard.outputs.skip == 'false'
