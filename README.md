@@ -1,6 +1,6 @@
 # stwdo.de Wohnangebote monitor
 
-Two-script pipeline for https://www.stwdo.de/wohnen/aktuelle-wohnangebote.
+Two-script pipeline for stwdo
 
 ## Files
 
