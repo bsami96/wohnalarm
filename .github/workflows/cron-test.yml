@@ -1,0 +1,20 @@
+name: Cron Test
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Zamanlama kontrolü
+        run: |
+          echo "GitHub Actions aktif"
+          echo "Tetikleyici: ${{ github.event_name }}"
+          TZ=Europe/Berlin date
