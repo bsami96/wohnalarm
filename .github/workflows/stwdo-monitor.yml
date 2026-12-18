@@ -1,35 +1,21 @@
-# stwdo.de Wohnangebote monitor - GitHub Actions schedule
-#
-# Pipeline:
-#   1. stwdo-wohnangebote.py  -> mosparo bypass, writes wohnangebote.html
-#   2. ilan_takip.py          -> parses HTML, dedupes in ilanlar.sqlite3, sends Telegram
-#
-# Windows (Europe/Berlin, Mon-Fri) handled by the schedule + a guard step:
-#   10:00-13:00  -> every 5 minutes
-#   13:00-18:00  -> every 20 minutes
-#
-# Required repo secrets:
-#   TELEGRAM_BOT_TOKEN
-#   TELEGRAM_CHAT_ID
-#
-# First run: set INIT=1 once (workflow_dispatch) to record current listings
-# silently, then use normal scheduled runs with --send.
-
 name: stwdo Wohnangebote monitor
-
 on:
   schedule:
-    - cron: "*/5 8-16 * * 1-5"   # UTC 08-16 = Berlin 09-17 (approx; guard refines)
+    - cron: '*/5 10-12 * * 1-5'
+      timezone: Europe/Berlin
+    - cron: '0,20,40 13-17 * * 1-5'
+      timezone: Europe/Berlin
   workflow_dispatch:
     inputs:
-      init:
-        description: "Record current listings silently (--init) instead of --send"
-        type: boolean
-        default: false
+      mode:
+        description: 'preview = sadece kontrol, telegram = test mesajı, init = sessiz kayıt, send = yeni ilanları gönder'
+        type: choice
+        required: true
+        default: preview
+        options: [preview, telegram, init, send]
 
 permissions:
   contents: read
-
 concurrency:
   group: stwdo-monitor
   cancel-in-progress: false
@@ -38,72 +24,66 @@ jobs:
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 10
-
+    env:
+      MODE: ${{ inputs.mode || 'send' }}
     steps:
       - uses: actions/checkout@v7
-
-      - uses: 	actions/setup-python@v7
         with:
-          python-version: "3.11"
-
-      - name: Install deps
-        run: |
-          pip install --quiet playwright
-          playwright install --with-deps chromium
-
-      - name: Schedule window guard (Europe/Berlin)
-        id: guard
-        run: |
-          python - <<'PY' >> "$GITHUB_OUTPUT"
-          import os
-          from datetime import datetime
-          from zoneinfo import ZoneInfo
-
-          now = datetime.now(ZoneInfo("Europe/Berlin"))
-          if now.weekday() >= 5:
-              skip = True
-          else:
-              hm = now.hour * 60 + now.minute
-              in5 = 10 * 60 <= hm < 13 * 60
-              in20 = 13 * 60 <= hm < 18 * 60 and (hm - 13 * 60) % 20 == 0
-              skip = not (in5 or in20)
-
-          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
-              f.write(f"skip={'true' if skip else 'false'}\n")
-          PY
-
-      - name: Restore state (mosparo cookie + seen-IDs DB)
-        if: steps.guard.outputs.skip == 'false'
-        uses: actions/cache/restore@v4
+          persist-credentials: false
+      - uses: actions/setup-python@v7
         with:
-          path: |
-            stwdo_state.json
-            ilanlar.sqlite3
-          key: stwdo-state-${{ github.run_id }}
-          restore-keys: |
-            stwdo-state-
+          python-version: '3.11'
 
-      - name: Fetch listings (mosparo bypass)
-        if: steps.guard.outputs.skip == 'false'
-        run: python stwdo-wohnangebote.py --out wohnangebote
-
-      - name: Check listings -> Telegram
-        if: steps.guard.outputs.skip == 'false'
+      - name: Telegram
+        if: env.MODE == 'telegram' || env.MODE == 'send'
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: |
-          if [ "${{ github.event.inputs.init }}" = "true" ]; then
-            python ilan_takip.py wohnangebote.html --init
-          else
-            python ilan_takip.py wohnangebote.html --send
+          test -n "$TELEGRAM_BOT_TOKEN" && test -n "$TELEGRAM_CHAT_ID" || { echo "::error::Telegram secrets eksik"; exit 1; }
+          if [ "$MODE" = telegram ]; then
+            python -c "from ilan_takip import send; send('Wohnalarm | Telegram testi başarılı.')"
           fi
 
-      - name: Save state (mosparo cookie + seen-IDs DB)
-        if: always() && steps.guard.outputs.skip == 'false'
-        uses: actions/cache/save@v4
+      - name: Install Chromium
+        if: env.MODE != 'telegram'
+        run: |
+          python -m pip install --quiet playwright
+          python -m playwright install --with-deps chromium
+
+      - uses: actions/cache/restore@v4
+        if: env.MODE != 'telegram'
         with:
-          path: |
-            stwdo_state.json
-            ilanlar.sqlite3
-          key: stwdo-state-${{ github.run_id }}
+          path: ilanlar.sqlite3
+          key: stwdo-state-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: stwdo-state-
+
+      - name: Fetch listings
+        if: env.MODE != 'telegram'
+        run: |
+          python stwdo-wohnangebote.py --out wohnangebote
+          test -s wohnangebote.html
+
+      - name: Preview
+        if: env.MODE == 'preview'
+        shell: bash
+        run: python ilan_takip.py wohnangebote.html | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Initialize
+        if: env.MODE == 'init'
+        run: python ilan_takip.py wohnangebote.html --init
+
+      - name: Send new matches
+        if: env.MODE == 'send'
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python ilan_takip.py wohnangebote.html --send
+
+      - uses: actions/cache/save@v4
+        if: always() && (env.MODE == 'init' || env.MODE == 'send') && hashFiles('ilanlar.sqlite3') != ''
+        with:
+          path: ilanlar.sqlite3
+          key: stwdo-state-${{ github.run_id }}-${{ github.run_attempt }}
+
+
